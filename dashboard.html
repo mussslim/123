@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сезонные и операционные паттерны авиаперевозок</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f3f5f4;
+      --ink: #132d36;
+      --muted: #546971;
+      --line: #d7e0df;
+      --teal: #007f78;
+      --rust: #ab4a32;
+      --blue: #345b99;
+      --gold: #8c6616;
+      --chart-font: 12px "Segoe UI", "Arial", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 "Segoe UI", "Arial", sans-serif; }
+    main { width: min(94%, 1330px); margin: 0 auto; padding: 32px 0 42px; }
+    header { background: #102f3a; color: #fff; padding: 27px 32px 25px; border-radius: 13px; }
+    h1 { font: 38px/1.12 Georgia, serif; margin: 0 0 18px; font-weight: normal; }
+    h2 { font-size: 19px; line-height: 1.3; margin: 0 0 7px; }
+    p { margin: 0; }
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; }
+    label { display: grid; gap: 4px; color: #cfdddd; font-size: 13px; }
+    select { font: inherit; color: var(--ink); padding: 7px 25px 7px 9px; border-radius: 5px; background: #fff; border: 1px solid #fff; }
+    :focus-visible { outline: 3px solid #df972c; outline-offset: 3px; }
+    .summary { display: grid; grid-template-columns: repeat(3, 1fr); margin: 17px 0; gap: 12px; }
+    .summary > div, article { background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+    .summary > div { padding: 12px 18px 13px; }
+    .summary strong { display: block; font-size: 23px; font-variant-numeric: tabular-nums; }
+    .summary span, .note { color: var(--muted); font-size: 13px; }
+    .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    article { padding: 17px 19px 15px; min-width: 0; }
+    article.wide { grid-column: 1 / -1; }
+    .viz { position: relative; margin: 11px -3px 4px; }
+    canvas { display: block; width: 100%; height: 245px; }
+    canvas[hidden] { display: none; }
+    .empty { color: var(--muted); display: grid; place-items: center; min-height: 245px; text-align: center; background: #f5f8f7; border-radius: 6px; padding: 15px; }
+    .empty[hidden] { display: none; }
+    .legend { display: flex; flex-wrap: wrap; gap: 5px 16px; font-size: 13px; }
+    .legend > span { display: inline-flex; gap: 6px; align-items: center; }
+    .swatch { display: inline-block; height: 3px; width: 14px; border-radius: 4px; }
+    .tooltip { position: absolute; z-index: 1; pointer-events: none; background: #102f3a; color: #fff; padding: 6px 9px; border-radius: 5px; font-size: 12px; white-space: pre-line; max-width: 200px; }
+    a { color: #005e66; text-underline-offset: 2px; }
+    .table-scroll { overflow-x: auto; margin-top: 11px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+    th { font-size: 13px; background: #f3f6f5; }
+    .number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    details { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 13px 18px; }
+    summary { cursor: pointer; font-weight: 600; }
+    noscript { display: block; margin-top: 14px; }
+    @media (max-width: 760px) {
+      main { width: min(94%, 560px); padding-top: 14px; }
+      header { padding: 19px; }
+      h1 { font-size: 30px; }
+      .charts { grid-template-columns: 1fr; }
+      .summary { gap: 6px; }
+      .summary > div { padding: 8px; }
+      .summary strong { font-size: 18px; }
+      article { padding: 13px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Сезонность авиаперевозок</h1>
+    <div class="filters">
+      <label>Сегмент<select id="scope"><option value="world">Весь мир</option><option value="international">Международные перевозки</option><option value="domestic">Внутренние перевозки</option></select></label>
+      <label>С года<select id="start"></select></label>
+      <label>По год<select id="end"></select></label>
+    </div>
+  </header>
+  <section class="summary" aria-label="Сводные показатели" aria-live="polite">
+    <div><strong id="months"></strong><span>Месяцы с данными</span></div>
+    <div><strong id="plfmean"></strong><span>Средняя месячная загрузка</span></div>
+    <div><strong id="plfpeak"></strong><span>Максимальная загрузка</span></div>
+  </section>
+  <section class="charts" aria-label="Аналитические разрезы">
+    <article>
+      <h2>Загрузка кресел по месяцам</h2>
+      <p class="note">PLF, % от доступных кресло-километров</p>
+      <div class="viz" id="plf"></div>
+    </article>
+    <article>
+      <h2>Сезонный профиль загрузки</h2>
+      <p class="note">Среднее PLF по одному календарному месяцу за выбранные годы</p>
+      <div class="viz" id="profile"></div>
+    </article>
+    <article>
+      <h2>Спрос и провозная ёмкость</h2>
+      <p class="note">Изменение RPK и ASK к тому же месяцу прошлого года, %</p>
+      <div class="viz" id="growth"></div>
+      <div class="legend" id="growth-legend"></div>
+    </article>
+    <article>
+      <h2>Разрыв темпов и изменение загрузки</h2>
+      <p class="note">По вертикали — изменение PLF по месячным выпускам. Обе шкалы в п. п.</p>
+      <div class="viz" id="gap"></div>
+      <p class="note" id="pairs"></p>
+    </article>
+    <article>
+      <h2>Проверка прогноза на 2025 году</h2>
+      <p class="note">PLF, %. График доступен для мирового ряда при выбранном 2025 годе</p>
+      <div class="viz" id="forecast"></div>
+      <div class="legend" id="forecast-legend"></div>
+      <div class="table-scroll" id="forecast-errors"></div>
+    </article>
+    <article>
+      <h2>Темы ежемесячных обзоров</h2>
+      <p class="note">Общие темы релизов. Фильтр по сегменту к текстам обзоров не применяется.</p>
+      <div class="table-scroll" id="texts"></div>
+    </article>
+    <article>
+      <h2>Пассажиры и рейсы в ЕС-27</h2>
+      <p class="note">Источник Eurostat. Средние значения по двум месяцам. Применяется фильтр по году.</p>
+      <div class="table-scroll" id="europe"></div>
+    </article>
+  </section>
+  <details>
+    <summary>Месячные данные и ссылки на релизы IATA</summary>
+    <div class="table-scroll" id="source-table"></div>
+  </details>
+  <noscript>Для построения графиков в браузере должен быть включён JavaScript.</noscript>
+</main>
+<script>
+"use strict";
+const data = {"rows": [{"month": "2023-01", "scope": "domestic", "rpk_yoy": 32.7, "ask_yoy": 16.3, "plf": 76.4, "gap": 16.4, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---january-2023/"}, {"month": "2023-01", "scope": "international", "rpk_yoy": 104.0, "ask_yoy": 53.7, "plf": 78.6, "gap": 50.3, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---january-2023/"}, {"month": "2023-01", "scope": "world", "rpk_yoy": 67.0, "ask_yoy": 35.5, "plf": 77.7, "gap": 31.5, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---january-2023/"}, {"month": "2023-02", "scope": "domestic", "rpk_yoy": 25.2, "ask_yoy": 17.4, "plf": 77.9, "gap": 7.8, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis2/"}, {"month": "2023-02", "scope": "international", "rpk_yoy": 89.7, "ask_yoy": 53.5, "plf": 77.7, "gap": 36.2, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis2/"}, {"month": "2023-02", "scope": "world", "rpk_yoy": 55.5, "ask_yoy": 35.7, "plf": 77.8, "gap": 19.8, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis2/"}, {"month": "2023-03", "scope": "domestic", "rpk_yoy": 34.1, "ask_yoy": 32.8, "plf": 79.8, "gap": 1.3, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-march-2023/"}, {"month": "2023-03", "scope": "international", "rpk_yoy": 68.9, "ask_yoy": 48.0, "plf": 81.3, "gap": 20.9, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-march-2023/"}, {"month": "2023-03", "scope": "world", "rpk_yoy": 52.4, "ask_yoy": 41.2, "plf": 80.7, "gap": 11.2, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-march-2023/"}, {"month": "2023-04", "scope": "domestic", "rpk_yoy": 42.6, "ask_yoy": 42.1, "plf": 81.1, "gap": 0.5, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-april-2023/"}, {"month": "2023-04", "scope": "international", "rpk_yoy": 48.0, "ask_yoy": 38.1, "plf": 81.4, "gap": 9.9, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-april-2023/"}, {"month": "2023-04", "scope": "world", "rpk_yoy": 45.8, "ask_yoy": 39.7, "plf": 81.3, "gap": 6.1, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-april-2023/"}, {"month": "2023-05", "scope": "domestic", "rpk_yoy": 36.4, "ask_yoy": 35.3, "plf": 81.0, "gap": 1.1, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---may-2023/"}, {"month": "2023-05", "scope": "international", "rpk_yoy": 40.9, "ask_yoy": 34.7, "plf": 82.3, "gap": 6.2, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---may-2023/"}, {"month": "2023-05", "scope": "world", "rpk_yoy": 39.1, "ask_yoy": 35.0, "plf": 81.8, "gap": 4.1, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---may-2023/"}, {"month": "2023-06", "scope": "domestic", "rpk_yoy": 27.2, "ask_yoy": 24.7, "plf": 82.9, "gap": 2.5, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---june-2023/"}, {"month": "2023-06", "scope": "international", "rpk_yoy": 33.7, "ask_yoy": 31.7, "plf": 85.0, "gap": 2.0, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---june-2023/"}, {"month": "2023-06", "scope": "world", "rpk_yoy": 31.0, "ask_yoy": 28.8, "plf": 84.2, "gap": 2.2, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---june-2023/"}, {"month": "2023-07", "scope": "domestic", "rpk_yoy": 21.5, "ask_yoy": 16.7, "plf": 84.5, "gap": 4.8, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-july-2023/"}, {"month": "2023-07", "scope": "international", "rpk_yoy": 29.6, "ask_yoy": 28.9, "plf": 85.7, "gap": 0.7, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-july-2023/"}, {"month": "2023-07", "scope": "world", "rpk_yoy": 26.2, "ask_yoy": 23.7, "plf": 85.2, "gap": 2.5, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-july-2023/"}, {"month": "2023-08", "scope": "domestic", "rpk_yoy": 25.4, "ask_yoy": 21.1, "plf": 83.5, "gap": 4.3, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---august-2023/"}, {"month": "2023-08", "scope": "international", "rpk_yoy": 30.4, "ask_yoy": 27.5, "plf": 85.4, "gap": 2.9, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---august-2023/"}, {"month": "2023-08", "scope": "world", "rpk_yoy": 28.4, "ask_yoy": 24.9, "plf": 84.6, "gap": 3.5, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---august-2023/"}, {"month": "2023-09", "scope": "domestic", "rpk_yoy": 28.3, "ask_yoy": 28.2, "plf": 80.7, "gap": 0.1, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---september-2023/"}, {"month": "2023-09", "scope": "international", "rpk_yoy": 31.2, "ask_yoy": 29.2, "plf": 83.8, "gap": 2.0, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---september-2023/"}, {"month": "2023-09", "scope": "world", "rpk_yoy": 30.1, "ask_yoy": 28.8, "plf": 82.6, "gap": 1.3, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---september-2023/"}, {"month": "2023-10", "scope": "domestic", "rpk_yoy": 33.7, "ask_yoy": 31.8, "plf": 83.0, "gap": 1.9, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---october-2023/"}, {"month": "2023-10", "scope": "international", "rpk_yoy": 29.7, "ask_yoy": 28.0, "plf": 83.2, "gap": 1.7, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---october-2023/"}, {"month": "2023-10", "scope": "world", "rpk_yoy": 31.2, "ask_yoy": 29.4, "plf": 83.1, "gap": 1.8, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---october-2023/"}, {"month": "2023-11", "scope": "domestic", "rpk_yoy": 34.8, "ask_yoy": 32.5, "plf": 82.4, "gap": 2.3, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---november-2023/"}, {"month": "2023-11", "scope": "international", "rpk_yoy": 26.4, "ask_yoy": 26.0, "plf": 81.3, "gap": 0.4, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---november-2023/"}, {"month": "2023-11", "scope": "world", "rpk_yoy": 29.7, "ask_yoy": 28.6, "plf": 81.8, "gap": 1.1, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis---november-2023/"}, {"month": "2023-12", "scope": "domestic", "rpk_yoy": 27.0, "ask_yoy": 22.9, "plf": 82.3, "gap": 4.1, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-december-2023/"}, {"month": "2023-12", "scope": "international", "rpk_yoy": 24.2, "ask_yoy": 24.9, "plf": 82.0, "gap": -0.7, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-december-2023/"}, {"month": "2023-12", "scope": "world", "rpk_yoy": 25.3, "ask_yoy": 24.1, "plf": 82.1, "gap": 1.2, "snapshot_plf_yoy": null, "url": "https://www.iata.org/en/iata-repository/publications/economic-reports/air-passenger-market-analysis-december-2023/"}, {"month": "2024-01", "scope": "domestic", "rpk_yoy": 10.4, "ask_yoy": 4.6, "plf": 80.2, "gap": 5.8, "snapshot_plf_yoy": 3.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-03-06-01/"}, {"month": "2024-01", "scope": "international", "rpk_yoy": 20.8, "ask_yoy": 20.9, "plf": 79.7, "gap": -0.1, "snapshot_plf_yoy": 1.1, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-03-06-01/"}, {"month": "2024-01", "scope": "world", "rpk_yoy": 16.6, "ask_yoy": 14.1, "plf": 79.9, "gap": 2.5, "snapshot_plf_yoy": 2.2, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-03-06-01/"}, {"month": "2024-02", "scope": "domestic", "rpk_yoy": 15.0, "ask_yoy": 9.4, "plf": 82.6, "gap": 5.6, "snapshot_plf_yoy": 4.7, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-04-04-01/"}, {"month": "2024-02", "scope": "international", "rpk_yoy": 26.3, "ask_yoy": 25.5, "plf": 79.3, "gap": 0.8, "snapshot_plf_yoy": 1.6, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-04-04-01/"}, {"month": "2024-02", "scope": "world", "rpk_yoy": 21.5, "ask_yoy": 18.7, "plf": 80.6, "gap": 2.8, "snapshot_plf_yoy": 2.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-04-04-01/"}, {"month": "2024-03", "scope": "domestic", "rpk_yoy": 6.6, "ask_yoy": 3.4, "plf": 82.6, "gap": 3.2, "snapshot_plf_yoy": 2.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-05-01-01/"}, {"month": "2024-03", "scope": "international", "rpk_yoy": 18.9, "ask_yoy": 18.8, "plf": 81.6, "gap": 0.1, "snapshot_plf_yoy": 0.3, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-05-01-01/"}, {"month": "2024-03", "scope": "world", "rpk_yoy": 13.8, "ask_yoy": 12.3, "plf": 82.0, "gap": 1.5, "snapshot_plf_yoy": 1.3, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-05-01-01/"}, {"month": "2024-04", "scope": "domestic", "rpk_yoy": 4.0, "ask_yoy": 2.1, "plf": 82.6, "gap": 1.9, "snapshot_plf_yoy": 1.5, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-05-30-01/"}, {"month": "2024-04", "scope": "international", "rpk_yoy": 15.8, "ask_yoy": 14.8, "plf": 82.2, "gap": 1.0, "snapshot_plf_yoy": 0.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-05-30-01/"}, {"month": "2024-04", "scope": "world", "rpk_yoy": 11.0, "ask_yoy": 9.6, "plf": 82.4, "gap": 1.4, "snapshot_plf_yoy": 1.1, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-05-30-01/"}, {"month": "2024-05", "scope": "domestic", "rpk_yoy": 4.7, "ask_yoy": 0.1, "plf": 84.5, "gap": 4.6, "snapshot_plf_yoy": 3.5, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-07-03-02/"}, {"month": "2024-05", "scope": "international", "rpk_yoy": 14.6, "ask_yoy": 14.1, "plf": 82.8, "gap": 0.5, "snapshot_plf_yoy": 0.5, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-07-03-02/"}, {"month": "2024-05", "scope": "world", "rpk_yoy": 10.7, "ask_yoy": 8.5, "plf": 83.4, "gap": 2.2, "snapshot_plf_yoy": 1.6, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-07-03-02/"}, {"month": "2024-06", "scope": "domestic", "rpk_yoy": 4.3, "ask_yoy": 2.1, "plf": 85.0, "gap": 2.2, "snapshot_plf_yoy": 2.1, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-07-31-01/"}, {"month": "2024-06", "scope": "international", "rpk_yoy": 12.3, "ask_yoy": 12.7, "plf": 85.0, "gap": -0.4, "snapshot_plf_yoy": 0.0, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-07-31-01/"}, {"month": "2024-06", "scope": "world", "rpk_yoy": 9.1, "ask_yoy": 8.5, "plf": 85.0, "gap": 0.6, "snapshot_plf_yoy": 0.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-07-31-01/"}, {"month": "2024-07", "scope": "domestic", "rpk_yoy": 4.8, "ask_yoy": 2.8, "plf": 86.1, "gap": 2.0, "snapshot_plf_yoy": 1.6, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-08-29-01/"}, {"month": "2024-07", "scope": "international", "rpk_yoy": 10.1, "ask_yoy": 10.5, "plf": 85.9, "gap": -0.4, "snapshot_plf_yoy": 0.2, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-08-29-01/"}, {"month": "2024-07", "scope": "world", "rpk_yoy": 8.0, "ask_yoy": 7.4, "plf": 86.0, "gap": 0.6, "snapshot_plf_yoy": 0.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-08-29-01/"}, {"month": "2024-08", "scope": "domestic", "rpk_yoy": 5.6, "ask_yoy": 1.2, "plf": 86.9, "gap": 4.4, "snapshot_plf_yoy": 3.4, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-10-03-02/"}, {"month": "2024-08", "scope": "international", "rpk_yoy": 10.6, "ask_yoy": 10.1, "plf": 85.7, "gap": 0.5, "snapshot_plf_yoy": 0.3, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-10-03-02/"}, {"month": "2024-08", "scope": "world", "rpk_yoy": 8.6, "ask_yoy": 6.5, "plf": 86.2, "gap": 2.1, "snapshot_plf_yoy": 1.6, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-10-03-02/"}, {"month": "2024-09", "scope": "domestic", "rpk_yoy": 3.7, "ask_yoy": 0.7, "plf": 83.3, "gap": 3.0, "snapshot_plf_yoy": 2.6, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-10-31-02/"}, {"month": "2024-09", "scope": "international", "rpk_yoy": 9.2, "ask_yoy": 9.1, "plf": 83.8, "gap": 0.1, "snapshot_plf_yoy": 0.0, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-10-31-02/"}, {"month": "2024-09", "scope": "world", "rpk_yoy": 7.1, "ask_yoy": 5.8, "plf": 83.6, "gap": 1.3, "snapshot_plf_yoy": 1.0, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-10-31-02/"}, {"month": "2024-10", "scope": "domestic", "rpk_yoy": 3.5, "ask_yoy": 2.0, "plf": 84.5, "gap": 1.5, "snapshot_plf_yoy": 1.5, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-12-04-01/"}, {"month": "2024-10", "scope": "international", "rpk_yoy": 9.5, "ask_yoy": 8.6, "plf": 83.5, "gap": 0.9, "snapshot_plf_yoy": 0.3, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-12-04-01/"}, {"month": "2024-10", "scope": "world", "rpk_yoy": 7.1, "ask_yoy": 6.1, "plf": 83.9, "gap": 1.0, "snapshot_plf_yoy": 0.8, "url": "https://www.iata.org/en/pressroom/2024-releases/2024-12-04-01/"}, {"month": "2024-11", "scope": "domestic", "rpk_yoy": 3.1, "ask_yoy": 1.5, "plf": 83.5, "gap": 1.6, "snapshot_plf_yoy": 1.1, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-01-09-02/"}, {"month": "2024-11", "scope": "international", "rpk_yoy": 11.6, "ask_yoy": 8.6, "plf": 83.4, "gap": 3.0, "snapshot_plf_yoy": 2.1, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-01-09-02/"}, {"month": "2024-11", "scope": "world", "rpk_yoy": 8.1, "ask_yoy": 5.7, "plf": 83.4, "gap": 2.4, "snapshot_plf_yoy": 1.6, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-01-09-02/"}, {"month": "2024-12", "scope": "domestic", "rpk_yoy": 5.5, "ask_yoy": 2.3, "plf": 84.1, "gap": 3.2, "snapshot_plf_yoy": 1.8, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-01-30-01/"}, {"month": "2024-12", "scope": "international", "rpk_yoy": 10.6, "ask_yoy": 7.7, "plf": 83.9, "gap": 2.9, "snapshot_plf_yoy": 1.9, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-01-30-01/"}, {"month": "2024-12", "scope": "world", "rpk_yoy": 8.6, "ask_yoy": 5.6, "plf": 84.0, "gap": 3.0, "snapshot_plf_yoy": 1.9, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-01-30-01/"}, {"month": "2025-01", "scope": "domestic", "rpk_yoy": 6.1, "ask_yoy": 4.5, "plf": 81.2, "gap": 1.6, "snapshot_plf_yoy": 1.0, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-02-27-02/"}, {"month": "2025-01", "scope": "international", "rpk_yoy": 12.4, "ask_yoy": 8.7, "plf": 82.6, "gap": 3.7, "snapshot_plf_yoy": 2.9, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-02-27-02/"}, {"month": "2025-01", "scope": "world", "rpk_yoy": 10.0, "ask_yoy": 7.1, "plf": 82.1, "gap": 2.9, "snapshot_plf_yoy": 2.2, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-02-27-02/"}, {"month": "2025-02", "scope": "domestic", "rpk_yoy": -1.9, "ask_yoy": -1.7, "plf": 82.6, "gap": -0.2, "snapshot_plf_yoy": 0.0, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-03-31-02/"}, {"month": "2025-02", "scope": "international", "rpk_yoy": 5.6, "ask_yoy": 4.5, "plf": 80.2, "gap": 1.1, "snapshot_plf_yoy": 0.9, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-03-31-02/"}, {"month": "2025-02", "scope": "world", "rpk_yoy": 2.6, "ask_yoy": 2.0, "plf": 81.1, "gap": 0.6, "snapshot_plf_yoy": 0.5, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-03-31-02/"}, {"month": "2025-03", "scope": "domestic", "rpk_yoy": 0.9, "ask_yoy": 2.5, "plf": 82.0, "gap": -1.6, "snapshot_plf_yoy": -0.6, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-04-30-01/"}, {"month": "2025-03", "scope": "international", "rpk_yoy": 4.9, "ask_yoy": 7.0, "plf": 79.9, "gap": -2.1, "snapshot_plf_yoy": -1.7, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-04-30-01/"}, {"month": "2025-03", "scope": "world", "rpk_yoy": 3.3, "ask_yoy": 5.3, "plf": 80.7, "gap": -2.0, "snapshot_plf_yoy": -1.3, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-04-30-01/"}, {"month": "2025-04", "scope": "domestic", "rpk_yoy": 3.3, "ask_yoy": 3.1, "plf": 82.7, "gap": 0.2, "snapshot_plf_yoy": 0.1, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-05-29-02/"}, {"month": "2025-04", "scope": "international", "rpk_yoy": 10.8, "ask_yoy": 8.5, "plf": 84.1, "gap": 2.3, "snapshot_plf_yoy": 1.9, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-05-29-02/"}, {"month": "2025-04", "scope": "world", "rpk_yoy": 8.0, "ask_yoy": 6.5, "plf": 83.6, "gap": 1.5, "snapshot_plf_yoy": 1.2, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-05-29-02/"}, {"month": "2025-05", "scope": "domestic", "rpk_yoy": 2.1, "ask_yoy": 2.8, "plf": 83.7, "gap": -0.7, "snapshot_plf_yoy": -0.8, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-06-30-02/"}, {"month": "2025-05", "scope": "international", "rpk_yoy": 6.7, "ask_yoy": 6.4, "plf": 83.2, "gap": 0.3, "snapshot_plf_yoy": 0.4, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-06-30-02/"}, {"month": "2025-05", "scope": "world", "rpk_yoy": 5.0, "ask_yoy": 5.0, "plf": 83.4, "gap": 0.0, "snapshot_plf_yoy": 0.0, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-06-30-02/"}, {"month": "2025-06", "scope": "domestic", "rpk_yoy": 1.6, "ask_yoy": 2.1, "plf": 84.7, "gap": -0.5, "snapshot_plf_yoy": -0.3, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-07-31-02/"}, {"month": "2025-06", "scope": "international", "rpk_yoy": 3.2, "ask_yoy": 4.2, "plf": 84.4, "gap": -1.0, "snapshot_plf_yoy": -0.6, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-07-31-02/"}, {"month": "2025-06", "scope": "world", "rpk_yoy": 2.6, "ask_yoy": 3.4, "plf": 84.5, "gap": -0.8, "snapshot_plf_yoy": -0.5, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-07-31-02/"}, {"month": "2025-07", "scope": "domestic", "rpk_yoy": 1.8, "ask_yoy": 2.3, "plf": 85.2, "gap": -0.5, "snapshot_plf_yoy": -0.9, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-08-29-02/"}, {"month": "2025-07", "scope": "international", "rpk_yoy": 5.3, "ask_yoy": 5.8, "plf": 85.6, "gap": -0.5, "snapshot_plf_yoy": -0.3, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-08-29-02/"}, {"month": "2025-07", "scope": "world", "rpk_yoy": 4.0, "ask_yoy": 4.4, "plf": 85.5, "gap": -0.4, "snapshot_plf_yoy": -0.5, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-08-29-02/"}, {"month": "2025-08", "scope": "domestic", "rpk_yoy": 1.5, "ask_yoy": 1.3, "plf": 86.3, "gap": 0.2, "snapshot_plf_yoy": -0.6, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-09-30-02/"}, {"month": "2025-08", "scope": "international", "rpk_yoy": 6.6, "ask_yoy": 6.5, "plf": 85.8, "gap": 0.1, "snapshot_plf_yoy": 0.1, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-09-30-02/"}, {"month": "2025-08", "scope": "world", "rpk_yoy": 4.6, "ask_yoy": 4.5, "plf": 86.0, "gap": 0.1, "snapshot_plf_yoy": -0.2, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-09-30-02/"}, {"month": "2025-09", "scope": "domestic", "rpk_yoy": 0.9, "ask_yoy": 1.1, "plf": 83.0, "gap": -0.2, "snapshot_plf_yoy": -0.3, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-10-30-01/"}, {"month": "2025-09", "scope": "international", "rpk_yoy": 5.1, "ask_yoy": 5.2, "plf": 83.6, "gap": -0.1, "snapshot_plf_yoy": -0.2, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-10-30-01/"}, {"month": "2025-09", "scope": "world", "rpk_yoy": 3.6, "ask_yoy": 3.7, "plf": 83.4, "gap": -0.1, "snapshot_plf_yoy": -0.2, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-10-30-01/"}, {"month": "2025-10", "scope": "domestic", "rpk_yoy": 3.4, "ask_yoy": 3.6, "plf": 84.6, "gap": -0.2, "snapshot_plf_yoy": 0.1, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-11-28-02/"}, {"month": "2025-10", "scope": "international", "rpk_yoy": 8.5, "ask_yoy": 7.1, "plf": 84.6, "gap": 1.4, "snapshot_plf_yoy": 1.1, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-11-28-02/"}, {"month": "2025-10", "scope": "world", "rpk_yoy": 6.6, "ask_yoy": 5.8, "plf": 84.6, "gap": 0.8, "snapshot_plf_yoy": 0.7, "url": "https://www.iata.org/en/pressroom/2025-releases/2025-11-28-02/"}, {"month": "2025-11", "scope": "domestic", "rpk_yoy": 2.7, "ask_yoy": 2.7, "plf": 83.2, "gap": 0.0, "snapshot_plf_yoy": -0.3, "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-08-02/"}, {"month": "2025-11", "scope": "international", "rpk_yoy": 7.7, "ask_yoy": 7.1, "plf": 84.0, "gap": 0.6, "snapshot_plf_yoy": 0.6, "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-08-02/"}, {"month": "2025-11", "scope": "world", "rpk_yoy": 5.7, "ask_yoy": 5.4, "plf": 83.7, "gap": 0.3, "snapshot_plf_yoy": 0.3, "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-08-02/"}, {"month": "2025-12", "scope": "domestic", "rpk_yoy": 2.2, "ask_yoy": 2.7, "plf": 83.5, "gap": -0.5, "snapshot_plf_yoy": -0.6, "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-29-02/"}, {"month": "2025-12", "scope": "international", "rpk_yoy": 7.7, "ask_yoy": 7.9, "plf": 83.9, "gap": -0.2, "snapshot_plf_yoy": 0.0, "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-29-02/"}, {"month": "2025-12", "scope": "world", "rpk_yoy": 5.6, "ask_yoy": 5.9, "plf": 83.7, "gap": -0.3, "snapshot_plf_yoy": -0.3, "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-29-02/"}], "predictions": [{"month": "2025-01", "actual": 82.1, "mean": 82.638, "seasonal": 79.9, "harmonic": 82.208}, {"month": "2025-02", "actual": 81.1, "mean": 82.638, "seasonal": 80.6, "harmonic": 82.448}, {"month": "2025-03", "actual": 80.7, "mean": 82.638, "seasonal": 82.0, "harmonic": 83.242}, {"month": "2025-04", "actual": 83.6, "mean": 82.638, "seasonal": 82.4, "harmonic": 84.414}, {"month": "2025-05", "actual": 83.4, "mean": 82.638, "seasonal": 83.4, "harmonic": 85.688}, {"month": "2025-06", "actual": 84.5, "mean": 82.638, "seasonal": 85.0, "harmonic": 86.76}, {"month": "2025-07", "actual": 85.5, "mean": 82.638, "seasonal": 86.0, "harmonic": 87.38}, {"month": "2025-08", "actual": 86.0, "mean": 82.638, "seasonal": 86.2, "harmonic": 87.418}, {"month": "2025-09", "actual": 83.4, "mean": 82.638, "seasonal": 83.6, "harmonic": 86.903}, {"month": "2025-10", "actual": 84.6, "mean": 82.638, "seasonal": 83.9, "harmonic": 86.009}, {"month": "2025-11", "actual": 83.7, "mean": 82.638, "seasonal": 83.4, "harmonic": 85.013}, {"month": "2025-12", "actual": 83.7, "mean": 82.638, "seasonal": 84.0, "harmonic": 84.219}], "texts": [{"month": "2025-01", "topic": "Ограничения ёмкости", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-02-27-02/"}, {"month": "2025-02", "topic": "Календарь", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-03-31-02/"}, {"month": "2025-03", "topic": "Ограничения ёмкости", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-04-30-01/"}, {"month": "2025-05", "topic": "Календарь", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-06-30-02/"}, {"month": "2025-06", "topic": "Операционные сбои", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-07-31-02/"}, {"month": "2025-07", "topic": "Без словарной метки", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-08-29-02/"}, {"month": "2025-08", "topic": "Календарь", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-09-30-02/"}, {"month": "2025-09", "topic": "Ограничения ёмкости", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-10-30-01/"}, {"month": "2025-10", "topic": "Ограничения ёмкости", "url": "https://www.iata.org/en/pressroom/2025-releases/2025-11-28-02/"}, {"month": "2025-12", "topic": "Ограничения ёмкости", "url": "https://www.iata.org/en/pressroom/2026-releases/2026-01-29-02/"}], "europe": [{"month": "2023-01", "eu_passenger_flights": 434170, "eu_passengers": 56393149}, {"month": "2023-02", "eu_passenger_flights": 407664, "eu_passengers": 54917836}, {"month": "2023-03", "eu_passenger_flights": 477494, "eu_passengers": 65474936}, {"month": "2023-04", "eu_passenger_flights": 553998, "eu_passengers": 77792521}, {"month": "2023-05", "eu_passenger_flights": 615787, "eu_passengers": 86503162}, {"month": "2023-06", "eu_passenger_flights": 650447, "eu_passengers": 93587462}, {"month": "2023-07", "eu_passenger_flights": 705250, "eu_passengers": 104599291}, {"month": "2023-08", "eu_passenger_flights": 704020, "eu_passengers": 104944891}, {"month": "2023-09", "eu_passenger_flights": 671043, "eu_passengers": 96482782}, {"month": "2023-10", "eu_passenger_flights": 637923, "eu_passengers": 90399066}, {"month": "2023-11", "eu_passenger_flights": 487729, "eu_passengers": 65496822}, {"month": "2023-12", "eu_passenger_flights": 494715, "eu_passengers": 67580652}, {"month": "2024-01", "eu_passenger_flights": 459662, "eu_passengers": 61296669}, {"month": "2024-02", "eu_passenger_flights": 448379, "eu_passengers": 61988167}, {"month": "2024-03", "eu_passenger_flights": 517981, "eu_passengers": 73279434}, {"month": "2024-04", "eu_passenger_flights": 593486, "eu_passengers": 83660181}, {"month": "2024-05", "eu_passenger_flights": 664324, "eu_passengers": 95075851}, {"month": "2024-06", "eu_passenger_flights": 692593, "eu_passengers": 101062374}, {"month": "2024-07", "eu_passenger_flights": 738458, "eu_passengers": 110783753}, {"month": "2024-08", "eu_passenger_flights": 738889, "eu_passengers": 112285609}, {"month": "2024-09", "eu_passenger_flights": 699373, "eu_passengers": 102652861}, {"month": "2024-10", "eu_passenger_flights": 657946, "eu_passengers": 96094389}, {"month": "2024-11", "eu_passenger_flights": 505459, "eu_passengers": 70963662}, {"month": "2024-12", "eu_passenger_flights": 519585, "eu_passengers": 73111741}, {"month": "2025-01", "eu_passenger_flights": 482284, "eu_passengers": 65592901}, {"month": "2025-02", "eu_passenger_flights": 465180, "eu_passengers": 64971825}, {"month": "2025-03", "eu_passenger_flights": 546113, "eu_passengers": 76096142}, {"month": "2025-04", "eu_passenger_flights": 625363, "eu_passengers": 90485000}, {"month": "2025-05", "eu_passenger_flights": 686764, "eu_passengers": 98463997}, {"month": "2025-06", "eu_passenger_flights": 711741, "eu_passengers": 104984758}, {"month": "2025-07", "eu_passenger_flights": 758329, "eu_passengers": 114284687}, {"month": "2025-08", "eu_passenger_flights": 765244, "eu_passengers": 117695767}, {"month": "2025-09", "eu_passenger_flights": 718315, "eu_passengers": 106213825}, {"month": "2025-10", "eu_passenger_flights": 686987, "eu_passengers": 101601452}, {"month": "2025-11", "eu_passenger_flights": 529537, "eu_passengers": 75236885}, {"month": "2025-12", "eu_passenger_flights": 547591, "eu_passengers": 77978258}]};
+const tones = {teal: "#007f78", rust: "#ab4a32", blue: "#345b99", gold: "#8c6616", ink: "#132d36", muted: "#546971", grid: "#e1e8e7"};
+const monthLabels = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const format = new Intl.NumberFormat("ru-RU", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+const formatTick = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 1});
+const monthName = date => monthLabels[Number(date.slice(5, 7)) - 1] + " " + date.slice(0, 4);
+const mean = values => values.reduce((sum, item) => sum + item, 0) / values.length;
+const byId = id => document.getElementById(id);
+const yearOf = value => Number(value.slice(0, 4));
+const numeric = values => values.filter(Number.isFinite);
+const measurement = (value, units = "") => Number.isFinite(value) ? format.format(value) + (units ? " " + units : "") : "—";
+const rowIndex = new Map(data.rows.map(row => [row.scope + row.month, row]));
+const selected = {scope: byId("scope"), start: byId("start"), end: byId("end")};
+const years = Array.from(new Set(data.rows.map(row => yearOf(row.month)))).sort((a, b) => a - b);
+for (const year of years) {
+  selected.start.add(new Option(String(year), String(year)));
+  selected.end.add(new Option(String(year), String(year)));
+}
+selected.end.value = String(years.at(-1));
+
+function scale(values, includeZero = false) {
+  const low = Math.min(...values, ...(includeZero ? [0] : []));
+  const high = Math.max(...values, ...(includeZero ? [0] : []));
+  const width = high - low || Math.max(1, Math.abs(high) * 0.1);
+  const raw = width / 4;
+  const unit = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find(factor => unit * factor >= raw) || 10) * unit;
+  const min = Math.floor((low - width * 0.04) / step) * step;
+  const max = Math.ceil((high + width * 0.04) / step) * step;
+  const ticks = Array.from({length: Math.round((max - min) / step) + 1}, (_, index) => min + index * step);
+  return {min, max, ticks};
+}
+
+class Plot {
+  constructor(id) {
+    this.holder = byId(id);
+    this.canvas = document.createElement("canvas");
+    this.canvas.setAttribute("role", "img");
+    this.canvas.setAttribute("aria-label", this.holder.closest("article").querySelector("h2").textContent);
+    this.context = this.canvas.getContext("2d");
+    this.empty = document.createElement("p");
+    this.empty.className = "empty";
+    this.tip = document.createElement("div");
+    this.tip.className = "tooltip";
+    this.tip.hidden = true;
+    this.holder.append(this.canvas, this.empty, this.tip);
+    this.points = [];
+    this.canvas.addEventListener("pointermove", event => this.hover(event));
+    this.canvas.addEventListener("pointerleave", () => {this.tip.hidden = true;});
+    new ResizeObserver(() => this.draw()).observe(this.holder);
+  }
+
+  hover(event) {
+    const bounds = this.canvas.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    const distances = this.points.map(point => ({point, distance: Math.hypot(point.x - x, point.y - y)}));
+    const closest = distances.sort((a, b) => a.distance - b.distance)[0];
+    if (!closest || closest.distance > 22) {
+      this.tip.hidden = true;
+      return;
+    }
+    this.tip.textContent = closest.point.text;
+    this.tip.hidden = false;
+    this.tip.style.left = Math.max(0, Math.min(bounds.width - this.tip.offsetWidth, x + 12)) + "px";
+    this.tip.style.top = Math.max(0, y - this.tip.offsetHeight - 8) + "px";
+  }
+
+  show(chart, emptyMessage = "За выбранный период данных нет.") {
+    this.chart = chart;
+    this.empty.textContent = emptyMessage;
+    this.canvas.hidden = !chart;
+    this.empty.hidden = Boolean(chart);
+    this.tip.hidden = true;
+    this.draw();
+  }
+
+  dot(x, y, value, color, radius, label) {
+    const context = this.context;
+    context.fillStyle = color;
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fill();
+    this.points.push({x, y, text: label + " " + value});
+  }
+
+  draw() {
+    if (!this.chart) return;
+    const {width, height} = this.canvas.getBoundingClientRect();
+    if (width <= 0 || height <= 0) return;
+    const density = Math.max(1, window.devicePixelRatio || 1);
+    const context = this.context;
+    this.canvas.width = Math.round(width * density);
+    this.canvas.height = Math.round(height * density);
+    context.setTransform(density, 0, 0, density, 0, 0);
+    context.font = "12px Arial";
+    context.lineWidth = 1;
+    this.points = [];
+    const area = {left: 44, right: width - 18, top: 11, bottom: height - (this.chart.scatter ? 42 : 27)};
+    const yValues = this.chart.scatter ? this.chart.scatter.map(point => point.value) : numeric(this.chart.series.flatMap(series => series.values));
+    const yAxis = this.chart.domain || scale(yValues, this.chart.zero);
+    const py = value => area.bottom - (area.bottom - area.top) * (value - yAxis.min) / (yAxis.max - yAxis.min);
+    for (const tick of yAxis.ticks) {
+      const y = py(tick);
+      this.stroke(area.left, y, area.right, y, Math.abs(tick) < 0.00001 ? "#a5b8b8" : tones.grid);
+      context.textAlign = "right";
+      context.textBaseline = "middle";
+      context.fillStyle = tones.muted;
+      context.fillText(formatTick.format(tick), area.left - 7, y);
+    }
+    if (this.chart.scatter) {
+      const xAxis = scale(this.chart.scatter.map(point => point.gap), true);
+      const px = value => area.left + (area.right - area.left) * (value - xAxis.min) / (xAxis.max - xAxis.min);
+      for (const tick of xAxis.ticks) {
+        const x = px(tick);
+        this.stroke(x, area.top, x, area.bottom, Math.abs(tick) < 0.00001 ? "#a5b8b8" : tones.grid);
+        this.xLabel(formatTick.format(tick), x, area.bottom + 5);
+      }
+      this.xLabel("Разрыв темпов RPK и ASK", (area.left + area.right) / 2, area.bottom + 23);
+      for (const point of this.chart.scatter) {
+        const description = monthName(point.month) + "\nРазрыв " + measurement(point.gap, "п. п.") + "\nИзменение PLF";
+        this.dot(px(point.gap), py(point.value), measurement(point.value, "п. п."), tones.teal, 4.2, description);
+      }
+      return;
+    }
+    const count = this.chart.labels.length;
+    const step = (area.right - area.left) / Math.max(1, count - (this.chart.bars ? 0 : 1));
+    const px = index => count === 1 ? (area.left + area.right) / 2 : area.left + step * (index + (this.chart.bars ? 0.5 : 0));
+    const gap = Math.max(1, Math.ceil(count * (this.chart.bars ? 26 : 49) / (area.right - area.left)));
+    for (let index = 0; index < count; index += 1) {
+      if (index % gap === 0) this.xLabel(this.chart.labels[index], px(index), area.bottom + 6);
+    }
+    for (const series of this.chart.series) {
+      let prior = null;
+      series.values.forEach((value, index) => {
+        if (!Number.isFinite(value)) {
+          prior = null;
+          return;
+        }
+        const x = px(index);
+        const y = py(value);
+        if (this.chart.bars) {
+          const barWidth = Math.min(20, step * 0.65);
+          context.fillStyle = series.color;
+          const base = py(0);
+          context.fillRect(x - barWidth / 2, Math.min(y, base), barWidth, Math.abs(base - y));
+        } else if (prior) {
+          this.stroke(prior.x, prior.y, x, y, series.color, 2.1, series.dashed);
+        }
+        const name = this.chart.fullLabels?.[index] || this.chart.labels[index];
+        this.dot(x, y, measurement(value, "%"), series.color, this.chart.bars ? 0 : count > 20 ? 2 : 3.2, name + "\n" + series.label);
+        prior = {x, y};
+      });
+    }
+  }
+
+  xLabel(text, x, y) {
+    this.context.textAlign = "center";
+    this.context.textBaseline = "top";
+    this.context.fillStyle = tones.muted;
+    this.context.fillText(text, x, y);
+  }
+
+  stroke(x1, y1, x2, y2, color, width = 1, dashed = false) {
+    const context = this.context;
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.setLineDash(dashed ? [4, 3] : []);
+    context.beginPath();
+    context.moveTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.stroke();
+    context.setLineDash([]);
+  }
+}
+
+const plots = Object.fromEntries(["plf", "profile", "growth", "gap", "forecast"].map(id => [id, new Plot(id)]));
+
+function legend(container, series) {
+  byId(container).replaceChildren(...series.map(item => {
+    const label = document.createElement("span");
+    const swatch = document.createElement("i");
+    swatch.className = "swatch";
+    swatch.style.backgroundColor = item.color;
+    label.append(swatch, item.label);
+    return label;
+  }));
+}
+
+function sourceLink(url) {
+  const link = document.createElement("a");
+  if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+    link.href = url;
+    link.textContent = "Релиз IATA";
+  } else {
+    link.textContent = "—";
+  }
+  return link;
+}
+
+function table(container, headers, rows, numericColumns = []) {
+  const node = byId(container);
+  node.replaceChildren();
+  if (!rows.length) {
+    node.textContent = "За выбранный период данных нет.";
+    return;
+  }
+  const result = document.createElement("table");
+  const header = result.createTHead().insertRow();
+  headers.forEach((title, index) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = title;
+    if (numericColumns.includes(index)) th.className = "number";
+    header.append(th);
+  });
+  const content = result.createTBody();
+  for (const row of rows) {
+    const tr = content.insertRow();
+    row.forEach((value, index) => {
+      const cell = tr.insertCell();
+      if (numericColumns.includes(index)) cell.className = "number";
+      cell.append(value instanceof Node ? value : String(value ?? "—"));
+    });
+  }
+  node.append(result);
+}
+
+function lineChart(plot, rows, series, zero = false) {
+  const oneYear = rows.every(row => yearOf(row.month) === yearOf(rows[0].month));
+  const fullLabels = rows.map(row => monthName(row.month));
+  const labels = oneYear ? fullLabels.map(label => label.slice(0, 3)) : fullLabels.map(label => label.slice(0, 3) + " " + label.slice(-2));
+  plot.show(numeric(series.flatMap(item => item.values)).length ? {labels, fullLabels, series, zero} : null);
+}
+
+function render() {
+  const start = Number(selected.start.value);
+  const end = Number(selected.end.value);
+  const scope = selected.scope.value;
+  const inPeriod = date => yearOf(date) >= start && yearOf(date) <= end;
+  const rows = data.rows.filter(row => row.scope === scope && inPeriod(row.month)).sort((a, b) => a.month.localeCompare(b.month));
+  const validPlf = rows.filter(row => Number.isFinite(row.plf));
+  const peak = validPlf.reduce((best, row) => !best || row.plf > best.plf ? row : best, null);
+  byId("months").textContent = String(rows.length);
+  byId("plfmean").textContent = measurement(mean(validPlf.map(row => row.plf)), "%");
+  byId("plfpeak").textContent = peak ? measurement(peak.plf, "%") + " · " + monthName(peak.month) : "—";
+
+  const plf = {label: "PLF", color: tones.teal, values: rows.map(row => row.plf)};
+  lineChart(plots.plf, rows, [plf]);
+  const profile = monthLabels.map((_, index) => mean(validPlf.filter(row => Number(row.month.slice(5, 7)) === index + 1).map(row => row.plf)));
+  plots.profile.show(numeric(profile).length ? {labels: monthLabels,
+    series: [{label: "Средняя загрузка", color: tones.teal, values: profile}],
+    bars: true, domain: {min: 0, max: 100, ticks: [0, 25, 50, 75, 100]}} : null);
+
+  const growth = [
+    {label: "Пассажирооборот (RPK)", color: tones.teal, values: rows.map(row => row.rpk_yoy)},
+    {label: "Провозная ёмкость (ASK)", color: tones.rust, values: rows.map(row => row.ask_yoy)}
+  ];
+  lineChart(plots.growth, rows, growth, true);
+  legend("growth-legend", growth);
+
+  const paired = validPlf.flatMap(row => {
+    const previous = String(yearOf(row.month) - 1) + row.month.slice(4);
+    const baseline = rowIndex.get(scope + previous);
+    return baseline && Number.isFinite(baseline.plf) && Number.isFinite(row.gap) ?
+      [{month: row.month, gap: row.gap, value: row.plf - baseline.plf}] : [];
+  });
+  plots.gap.show(paired.length ? {scatter: paired, zero: true} : null, "Для выбранных месяцев нет сопоставимой загрузки годом ранее.");
+  byId("pairs").textContent = "Сопоставленных месяцев: " + paired.length;
+
+  const predictions = scope === "world" ? data.predictions.filter(row => inPeriod(row.month)).sort((a, b) => a.month.localeCompare(b.month)) : [];
+  const forecast = [
+    {label: "Факт", key: "actual", color: tones.ink},
+    {label: "Сезонный прогноз", key: "seasonal", color: tones.teal, dashed: true},
+    {label: "Среднее", key: "mean", color: tones.rust, dashed: true},
+    {label: "Гармоническая модель", key: "harmonic", color: tones.blue, dashed: true}
+  ].map(item => ({...item, values: predictions.map(row => row[item.key])}));
+  lineChart(plots.forecast, predictions, forecast);
+  legend("forecast-legend", predictions.length ? forecast : []);
+  const errors = predictions.length ? forecast.slice(1).map(item => {
+    const differences = predictions.map(row => row[item.key] - row.actual);
+    const detailed = new Intl.NumberFormat("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    return [item.label, detailed.format(mean(differences.map(Math.abs))),
+      detailed.format(Math.sqrt(mean(differences.map(value => value ** 2))))];
+  }) : [];
+  table("forecast-errors", ["Метод", "MAE, п. п.", "RMSE, п. п."], errors, [1, 2]);
+
+  const texts = data.texts.filter(row => inPeriod(row.month)).sort((a, b) => b.month.localeCompare(a.month));
+  table("texts", ["Месяц", "Аннотация", "Источник"], texts.map(row => [monthName(row.month), row.topic, sourceLink(row.url)]));
+  const euRows = [];
+  for (const year of years.filter(year => year >= start && year <= end)) {
+    const months = data.europe.filter(row => yearOf(row.month) === year);
+    for (const [label, positions] of [["Январь–февраль", ["01", "02"]], ["Июль–август", ["07", "08"]]]) {
+      const values = months.filter(row => positions.includes(row.month.slice(5, 7)));
+      if (values.length === 2) {
+        euRows.push([String(year), label, formatTick.format(mean(values.map(row => row.eu_passengers))),
+          formatTick.format(mean(values.map(row => row.eu_passenger_flights)))]);
+      }
+    }
+  }
+  table("europe", ["Год", "Окно", "Пассажиры", "Рейсы"], euRows, [2, 3]);
+  table("source-table", ["Месяц", "RPK г/г, %", "ASK г/г, %", "PLF, %", "Источник"], rows.map(row =>
+    [monthName(row.month), measurement(row.rpk_yoy), measurement(row.ask_yoy), measurement(row.plf), sourceLink(row.url)]), [1, 2, 3]);
+}
+
+selected.scope.addEventListener("change", render);
+selected.start.addEventListener("change", () => {
+  if (Number(selected.start.value) > Number(selected.end.value)) selected.end.value = selected.start.value;
+  render();
+});
+selected.end.addEventListener("change", () => {
+  if (Number(selected.end.value) < Number(selected.start.value)) selected.start.value = selected.end.value;
+  render();
+});
+render();
+</script>
+</body>
+</html>
